@@ -31,15 +31,16 @@ class Widget : AppWidgetProvider() {
         val o = m.getAppWidgetOptions(id)
         val d = c.resources.displayMetrics.density
         val w = (o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 300) * d).toInt().coerceIn(100, 1200)
-        val h = (o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 140) * d).toInt().coerceIn(100, 800)
+        val h = (o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 140) * d).toInt().coerceIn(100, 800)
         val rv = RemoteViews(c.packageName, R.layout.widget)
-        rv.setImageViewBitmap(R.id.img, D.draw(w, h, System.currentTimeMillis()))
+        rv.setImageViewBitmap(R.id.img, D.draw(c, w, h, System.currentTimeMillis()))
+        rv.setOnClickPendingIntent(R.id.img, PendingIntent.getActivity(c, 1, Intent(c, Main::class.java), PendingIntent.FLAG_IMMUTABLE))
         m.updateAppWidget(id, rv)
     }
 
     private fun sched(c: Context) {
         val now = System.currentTimeMillis()
-        val all = D.build(now)
+        val all = D.build(c, now)
         var t = now + 5 * 60000L
         all.firstOrNull { it.s <= now && now < it.e }?.let { if (it.e < t) t = it.e }
         all.firstOrNull { it.s > now }?.let { if (it.s < t) t = it.s }

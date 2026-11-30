@@ -1,5 +1,6 @@
 package com.uroki.app
 
+import android.content.Context
 import android.graphics.*
 import java.util.Calendar
 
@@ -37,11 +38,16 @@ object D {
 Физкультура|⚽|#00B09B|#2E8B2E|Физкультура
 Труд (технология)|🛠️|#485563|#232B33|Труд
 Мои горизонты|🧭|#F2994A|#C0392B|Горизонты
-Проектная деятельность|🚀|#3A7BD5|#1E3C9C|Проект""".lines().associate { val p = it.split("|"); p[0] to p.drop(1) }
+Проектная деятельность|🚀|#3A7BD5|#1E3C9C|Проект""".lines().associate { val p = it.split("|"); p[0].lowercase() to p.drop(1) }
 
     val DN = listOf("воскресенье", "понедельник", "вторник", "среду", "четверг", "пятницу", "субботу")
 
-    fun theme(n: String): List<String> = TH[n] ?: listOf("📚", "#232526", "#414345", "")
+    fun theme(n: String): List<String> {
+        TH[n.trim().lowercase()]?.let { return it }
+        val h = Math.abs(n.trim().lowercase().hashCode()) % 360
+        fun hex(hh: Int, sat: Float, v: Float) = String.format("#%06X", 0xFFFFFF and Color.HSVToColor(floatArrayOf((hh % 360).toFloat(), sat, v)))
+        return listOf("📚", hex(h, 0.7f, 0.85f), hex(h + 35, 0.85f, 0.5f), "")
+    }
     fun short(n: String): String = theme(n)[3].ifEmpty { n }
 
     fun at(c: Calendar, hm: String): Long {
@@ -68,28 +74,28 @@ object D {
         else -> "В ${DN[l.dow]}"
     }
 
-    fun build(now: Long): List<Ls> {
+    fun build(c: Context, now: Long): List<Ls> {
+        val rows = Store.load(c)
         val out = ArrayList<Ls>()
         for (off in 0 until 8) {
-            val c = Calendar.getInstance()
-            c.timeInMillis = now
-            c.add(Calendar.DAY_OF_YEAR, off)
-            val dow = c.get(Calendar.DAY_OF_WEEK) - 1
-            val sch = SCH[dow] ?: continue
-            val times = (if (dow == 6) TS else TW).split(",")
-            for (x in sch.split(";")) {
-                val p = x.split("|")
-                val t = times[p[0].toInt() - 1].split("-")
-                out.add(Ls(p[1], p[2], dow, off, at(c, t[0]), at(c, t[1])))
+            val cal = Calendar.getInstance()
+            cal.timeInMillis = now
+            cal.add(Calendar.DAY_OF_YEAR, off)
+            val dow = cal.get(Calendar.DAY_OF_WEEK) - 1
+            for (r in rows.filter { it.dow == dow }.sortedBy { Store.m(it.start) }) {
+                try {
+                    out.add(Ls(r.name, r.room, dow, off, at(cal, r.start), at(cal, r.end)))
+                } catch (e: Exception) {
+                }
             }
         }
         return out
     }
 
-    fun draw(w: Int, h: Int, now: Long): Bitmap {
+    fun draw(c: Context, w: Int, h: Int, now: Long): Bitmap {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val cv = Canvas(bmp)
-        val all = build(now)
+        val all = build(c, now)
         val cur = all.firstOrNull { it.s <= now && now < it.e }
         val nxt = all.firstOrNull { it.s > now }
         val u = h / 158f
@@ -161,8 +167,8 @@ object D {
             text("${fmt(n.s)} – ${fmt(n.e)}", 14 * u, 92 * u, tp(15 * u), w - 28 * u)
             val rp = tp(11 * u)
             val rt = "каб. ${n.room}"
-            box(14 * u, 100 * u, minOf(rp.measureText(rt) + 14 * u, w - 28 * u), 17 * u, 7 * u, "#000000", 0.22f)
-            text(rt, 21 * u, 113 * u, rp, w - 42 * u)
+            if (n.room.isNotBlank()) box(14 * u, 100 * u, minOf(rp.measureText(rt) + 14 * u, w - 28 * u), 17 * u, 7 * u, "#000000", 0.22f)
+            if (n.room.isNotBlank()) text(rt, 21 * u, 113 * u, rp, w - 42 * u)
             dots(14 * u, h - 18 * u, 6 * u)
             return bmp
         }
@@ -177,8 +183,8 @@ object D {
         text(n.name, 72 * u, 56 * u, tp(17 * u), lw)
         val rp = tp(11 * u)
         val rt = "каб. ${n.room}"
-        box(72 * u, 64 * u, minOf(rp.measureText(rt) + 14 * u, lw), 17 * u, 7 * u, "#000000", 0.22f)
-        text(rt, 79 * u, 77 * u, rp, lw - 14 * u)
+        if (n.room.isNotBlank()) box(72 * u, 64 * u, minOf(rp.measureText(rt) + 14 * u, lw), 17 * u, 7 * u, "#000000", 0.22f)
+        if (n.room.isNotBlank()) text(rt, 79 * u, 77 * u, rp, lw - 14 * u)
         text("${fmt(n.s)} – ${fmt(n.e)}", 16 * u, 110 * u, tp(24 * u), px - 26 * u)
         text(whenL(n, now), 16 * u, 127 * u, tp(12 * u, "#FFD479"))
         dots(16 * u, h - 20 * u, 7 * u)
@@ -187,7 +193,7 @@ object D {
         var y = 34 * u
         fun row(l: Ls, isCur: Boolean) {
             text("${theme(l.name)[0]} ${short(l.name)}", px + 10 * u, y, tp(11 * u), pw - 18 * u)
-            val s2 = if (isCur) "до ${fmt(l.e)} · каб. ${l.room}" else "${fmt(l.s)} · каб. ${l.room}"
+            val s2 = if (isCur) "до ${fmt(l.e)} ${if (l.room.isBlank()) "" else "· каб. " + l.room}" else "${fmt(l.s)} ${if (l.room.isBlank()) "" else "· каб. " + l.room}"
             text(s2, px + 10 * u, y + 12 * u, tp(9.5f * u, if (isCur) "#FFD479" else "#ffffff", if (isCur) 1f else 0.7f), pw - 18 * u)
             y += 27 * u
         }
