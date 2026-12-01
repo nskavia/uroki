@@ -42,8 +42,9 @@ class Widget : AppWidgetProvider() {
         val now = System.currentTimeMillis()
         val all = D.build(c, now)
         val nx = all.firstOrNull { !it.cx && it.s > now }
-        var t = now + (if (nx != null && nx.s - now <= 30 * 60000L) 60000L else 5 * 60000L)
-        all.firstOrNull { !it.cx && it.s <= now && now < it.e }?.let { if (it.e < t) t = it.e }
+        val cu = all.firstOrNull { !it.cx && it.s <= now && now < it.e }
+        var t = now + (if (cu != null || (nx != null && nx.s - now <= 30 * 60000L)) 60000L else 5 * 60000L)
+        cu?.let { if (it.e < t) t = it.e }
         if (nx != null && nx.s < t) t = nx.s
         val pi = PendingIntent.getBroadcast(
             c, 0, Intent(c, Widget::class.java).setAction("uroki.TICK"),

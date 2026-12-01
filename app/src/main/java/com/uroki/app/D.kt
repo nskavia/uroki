@@ -21,6 +21,9 @@ object D {
     private val PAL = longArrayOf(0xFFE07A5F, 0xFF81B29A, 0xFFE9C46A, 0xFF7B9ACF, 0xFFC08497, 0xFF9AB87A, 0xFFD4A373, 0xFF6FB1C9, 0xFFB5A3D6, 0xFF8E9AAF).map { it.toInt() }.toIntArray()
     private val MED = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private val LIGHT = Typeface.create("sans-serif-light", Typeface.NORMAL)
+    private val ITAL = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
+    val EV = 0xFF4DD6C1.toInt()
+    fun ca(l: Ls): Int = if (l.ev) EV else ac(l.name)
 
     fun ac(n: String): Int = PAL[Math.abs(n.trim().lowercase().hashCode()) % PAL.size]
 
@@ -111,13 +114,13 @@ object D {
         st.style = Paint.Style.STROKE; st.strokeWidth = 1.2f * u
         cv.drawRoundRect(RectF(0.6f * u, 0.6f * u, fw - 0.6f * u, fh - 0.6f * u), 24 * u, 24 * u, st)
 
-        if (nxt == null) {
+        if (nxt == null && cur == null) {
             text("Уроков больше нет", 20 * u, fh / 2f, pt(white, 20 * u, MED), fw - 40 * u)
             text("Хорошего отдыха", 20 * u, fh / 2f + 22 * u, pt(muted, 13 * u), fw - 40 * u)
             return bmp
         }
-        val n: Ls = nxt
-        val a = ac(n.name)
+        val n: Ls = cur ?: nxt!!
+        val a = ca(n)
         val day = all.filter { it.off == (if (cur != null) 0 else n.off) }
         val med = w >= h * 1.5f
         val rw = if (med) 140 * u else 0f
@@ -127,7 +130,22 @@ object D {
         val lab = pt(muted, 9 * u, MED)
         lab.letterSpacing = 0.14f
         val brk = cur == null && n.off == 0 && all.any { !it.cx && it.off == 0 && it.e <= now } && n.s - now <= 30 * 60000L
-        if (brk) {
+        fun label(s: String, pill: Boolean, col: Int) {
+            val p = pt(col, 9 * u, MED)
+            p.letterSpacing = 0.14f
+            if (pill) rr(lx - 6 * u, 17 * u, p.measureText(s) + 12 * u, 15 * u, 7 * u, col, 60)
+            text(s, lx, 28 * u, p)
+        }
+        if (cur != null) {
+            label(if (cur.ev) "СОБЫТИЕ · СЕЙЧАС" else if (cur.chg) "ЗАМЕНА · СЕЙЧАС" else "СЕЙЧАС", cur.ev || cur.chg, a)
+            rr(lx, 40 * u, 3 * u, 48 * u, 1.5f * u, a)
+            text(cur.name, lx + 12 * u, 62 * u, pt(white, 21 * u, MED), lw - 12 * u)
+            if (cur.room.isNotBlank()) text("каб. ${cur.room}", lx + 12 * u, 84 * u, pt(muted, 12 * u), lw - 12 * u)
+            text("до ${fmt(cur.e)}", lx, 116 * u, pt(white, 26 * u, LIGHT), lw)
+            rr(lx, 124 * u, lw, 3 * u, 1.5f * u, white, 40)
+            rr(lx, 124 * u, maxOf(3 * u, lw * ((now - cur.s).toFloat() / (cur.e - cur.s)).coerceIn(0f, 1f)), 3 * u, 1.5f * u, a)
+            text("осталось ${mins(now, cur.e)}", lx, 144 * u, pt(a, 12 * u, MED), lw)
+        } else if (brk) {
             text("ПЕРЕМЕНА", lx, 28 * u, lab)
             text(mins(now, n.s), lx, 76 * u, pt(white, 34 * u, LIGHT), lw)
             text("до следующего урока", lx, 94 * u, pt(muted, 11 * u), lw)
@@ -135,7 +153,7 @@ object D {
             text(n.name, lx + 12 * u, 124 * u, pt(white, 17 * u, MED), lw - 12 * u)
             text(fmt(n.s) + (if (n.room.isNotBlank()) "  ·  каб. ${n.room}" else ""), lx + 12 * u, 142 * u, pt(muted, 12 * u), lw - 12 * u)
         } else {
-            text(if (n.chg) "ЗАМЕНА" else if (cur != null) "ДАЛЬШЕ" else "СЛЕДУЮЩИЙ", lx, 28 * u, if (n.chg) pt(a, 9 * u, MED).also { it.letterSpacing = 0.14f } else lab)
+            label(if (n.ev) "СОБЫТИЕ" else if (n.chg) "ЗАМЕНА" else "СЛЕДУЮЩИЙ", n.ev || n.chg, if (n.ev || n.chg) a else muted)
             rr(lx, 40 * u, 3 * u, 48 * u, 1.5f * u, a)
             text(n.name, lx + 12 * u, 62 * u, pt(white, 21 * u, MED), lw - 12 * u)
             if (n.room.isNotBlank()) text("каб. ${n.room}", lx + 12 * u, 84 * u, pt(muted, 12 * u), lw - 12 * u)
@@ -155,11 +173,11 @@ object D {
                 val past = l.e <= now
                 val isCur = !l.cx && l.s <= now && now < l.e
                 val al = if (past) 90 else 255
-                val col = ac(l.name)
+                val col = ca(l)
                 if (isCur) rr(px - 6 * u, y - 10 * u, 12 * u, 12 * u, 6 * u, col, 70)
                 if (l.ev) rr(px - 3 * u, y - 7 * u, 6 * u, 6 * u, 1 * u, col, al) else cv.drawCircle(px, y - 4 * u, 3 * u, pt(col).also { it.alpha = al })
                 text(fmt(l.s), px + 12 * u, y, pt(muted, 10 * u, Typeface.DEFAULT, al))
-                text(l.name, px + 46 * u, y, pt(if (l.chg) col else white, 12 * u, if (isCur) MED else Typeface.DEFAULT, if (past || l.cx) 100 else 255), fw - 14 * u - (px + 46 * u))
+                text(l.name, px + 46 * u, y, pt(if (l.chg || l.ev) col else white, 12 * u, if (isCur) MED else if (l.ev) ITAL else Typeface.DEFAULT, if (past || l.cx) 100 else 255), fw - 14 * u - (px + 46 * u))
                 if (l.cx) rr(px + 46 * u, y - 4 * u, minOf(pt(white, 12 * u).measureText(l.name), fw - 14 * u - (px + 46 * u)), 1.2f * u, 0f, muted)
                 y += step
             }

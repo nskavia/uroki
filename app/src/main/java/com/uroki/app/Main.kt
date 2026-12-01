@@ -11,7 +11,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -37,6 +39,10 @@ class Main : Activity() {
     private val order = listOf(1, 2, 3, 4, 5, 6, 0)
     private var sel = 1
     private var tab = 0
+    private var lastCheck = 0L
+    private var updUrl = ""
+    private lateinit var banner: LinearLayout
+    private lateinit var bannerText: TextView
     private lateinit var rows: MutableList<Row>
     private lateinit var body: FrameLayout
     private lateinit var bar: LinearLayout
@@ -100,6 +106,17 @@ class Main : Activity() {
         root.orientation = LinearLayout.VERTICAL
         root.setBackgroundColor(BG)
         root.setPadding(0, dp(28), 0, 0)
+        banner = LinearLayout(this)
+        banner.gravity = Gravity.CENTER_VERTICAL
+        pad(banner, 16, 8, 8, 8)
+        banner.background = bg(0xFF2A1F1C.toInt(), 14)
+        banner.visibility = View.GONE
+        bannerText = tv("", 14f, TX, true)
+        banner.addView(bannerText, LinearLayout.LayoutParams(0, -2, 1f))
+        banner.addView(btn("Обновить", AC, BG) { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updUrl))) })
+        val bnl = LinearLayout.LayoutParams(-1, -2)
+        bnl.setMargins(dp(14), dp(6), dp(14), dp(4))
+        root.addView(banner, bnl)
         body = FrameLayout(this)
         root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         bar = LinearLayout(this)
@@ -107,6 +124,12 @@ class Main : Activity() {
         root.addView(bar)
         setContentView(root)
         show()
+        if (!sp.getBoolean("tour", false)) tour(0)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        checkUpdate(false)
     }
 
     private fun show() {
@@ -126,6 +149,21 @@ class Main : Activity() {
         val (sv, col) = page()
         col.addView(tv("Перемена", 30f, TX, true))
         col.addView(tv("Нажми на урок, чтобы изменить. Удерживай, чтобы добавить замену или отмену.", 13f, MUT))
+        val nowT = System.currentTimeMillis()
+        val ls = D.build(this, nowT)
+        val cn = ls.firstOrNull { !it.cx && it.s <= nowT && nowT < it.e }
+        val nx = ls.firstOrNull { !it.cx && it.s > nowT && it.off == 0 }
+        val bl = cn ?: nx
+        if (bl != null) {
+            val bn = LinearLayout(this)
+            bn.orientation = LinearLayout.VERTICAL
+            pad(bn, 18, 14, 18, 14)
+            bn.background = bg(CARD, 16)
+            bn.addView(tv((if (cn != null) "СЕЙЧАС" else "ДАЛЬШЕ") + (if (bl.ev) " · СОБЫТИЕ" else ""), 11f, D.ca(bl), true))
+            bn.addView(tv(bl.name, 19f, TX, true))
+            bn.addView(tv(if (cn != null) "до " + D.fmt(cn.e) + "  ·  осталось " + D.mins(nowT, cn.e) else "в " + D.fmt(bl.s) + "  ·  через " + D.mins(nowT, bl.s), 13f, MUT))
+            col.addView(bn, lp(16))
+        }
         val hs = HorizontalScrollView(this)
         hs.isHorizontalScrollBarEnabled = false
         val ch = LinearLayout(this)
@@ -148,14 +186,15 @@ class Main : Activity() {
             val card = LinearLayout(this)
             card.gravity = Gravity.CENTER_VERTICAL
             pad(card, 16, 14, 16, 14)
-            card.background = bg(CARD, 16)
+            card.background = bg(if (r.ev) 0xFF14282A.toInt() else CARD, 16)
             val stripe = View(this)
-            stripe.background = bg(D.ac(r.name), 2)
+            stripe.background = bg(if (r.ev) D.EV else D.ac(r.name), 2)
             card.addView(stripe, LinearLayout.LayoutParams(dp(4), dp(40)))
             val mid = LinearLayout(this)
             mid.orientation = LinearLayout.VERTICAL
             pad(mid, 14, 0, 0, 0)
-            mid.addView(tv((if (r.ev) "◆ " else "") + r.name, 17f, TX, true))
+            if (r.ev) mid.addView(tv("СОБЫТИЕ", 11f, D.EV, true))
+            mid.addView(tv(r.name, 17f, if (r.ev) D.EV else TX, true))
             mid.addView(tv(r.start + " – " + r.end + (if (r.room.isBlank()) "" else "  ·  каб. " + r.room) + (if (r.ev) (if (r.date.isEmpty()) "  ·  каждую неделю" else "  ·  " + r.date.substring(8) + "." + r.date.substring(5, 7)) else ""), 13f, MUT))
             for (sb in subs.filter { Store.m(it.start) == Store.m(r.start) && (if (r.date.isNotEmpty()) it.date == r.date else LocalDate.parse(it.date).dayOfWeek.value % 7 == r.dow) }) {
                 mid.addView(tv("↳ " + sb.date.substring(8) + "." + sb.date.substring(5, 7) + (if (sb.kind == "x") "  отмена" else "  → " + sb.name + (if (sb.room.isBlank()) "" else ", каб. " + sb.room)), 13f, AC))
@@ -225,7 +264,10 @@ class Main : Activity() {
     private fun more(): View {
         val (sv, col) = page()
         col.addView(tv("Ещё", 30f, TX, true))
-        col.addView(btn("Экспорт расписания", CARD, TX) { export() }, lp(18))
+        col.addView(tv("Версия " + BuildConfig.BUILD, 13f, MUT))
+        col.addView(btn("Как пользоваться", CARD, AC) { tour(0) }, lp(18))
+        col.addView(btn("Проверить обновления", CARD, TX) { checkUpdate(true) }, lp(10))
+        col.addView(btn("Экспорт расписания", CARD, TX) { export() }, lp(10))
         col.addView(btn("Импорт расписания", CARD, TX) { import() }, lp(10))
         col.addView(tv("Обратный отсчёт", 18f, TX, true), lp(26))
         for (c in Store.loadCd(this)) {
@@ -462,6 +504,113 @@ class Main : Activity() {
         Store.saveSub(this, l)
         sendBroadcast(Intent(this, Widget::class.java).setAction("uroki.TICK"))
         show()
+    }
+
+    private val TOUR = listOf(
+        arrayOf("Привет! Это «Перемена»", "Расписание, которое всегда перед глазами. Виджет на рабочем столе показывает, какой сейчас урок и когда он закончится. Покажу, как всё устроено: это займёт минуту.", "СЕЙЧАС", "Физика", "до 9:15  ·  осталось 23 мин", "E07A5F"),
+        arrayOf("Добавь виджет на экран", "Удерживай пустое место на рабочем столе, выбери «Виджеты» и найди «Перемена». Растяни виджет до размера 4×2, чтобы справа появилась лента уроков дня. Нажмёшь на виджет, и откроется приложение.", "СЛЕДУЮЩИЙ", "Алгебра", "10:20 – 11:05  ·  каб. 104", "7B9ACF"),
+        arrayOf("Расписание на каждый день", "На вкладке «Уроки» выбери день сверху. Нажми на урок, чтобы поменять время, название или кабинет. Кнопка «+ Добавить урок» добавит новый, а в окне урока его можно удалить.", "ВТОРНИК", "История", "9:25 – 10:10  ·  каб. 1", "81B29A"),
+        arrayOf("Замены и отмены", "Удерживай палец на уроке: выбери дату и впиши предмет, на который заменили. Оставишь название пустым, и урок отменён. Виджет покажет изменение только в этот день, а обычное расписание останется прежним.", "ЗАМЕНА", "Алгебра → Химия", "05.12  ·  каб. 13", "E07A5F"),
+        arrayOf("События и отсчёт", "«+ Добавить событие» нужно для секций и кружков: можно каждую неделю или на одну дату. События бирюзовые. А в «Ещё» есть обратный отсчёт до каникул или контрольной, он виден в виджете.", "СОБЫТИЕ", "Шахматы", "16:00 – 17:00  ·  каждую неделю", "4DD6C1"),
+        arrayOf("Оценки и перенос", "На вкладке «Балл» впиши оценки через пробел: увидишь средний балл и сколько нужно получить, чтобы выйти на следующую оценку. В «Ещё» расписание можно экспортировать и импортировать текстом, например на другой телефон.", "СРЕДНИЙ БАЛЛ", "4.38", "Выходит оценка 4", "E9C46A")
+    )
+    private var tourDlg: android.app.Dialog? = null
+
+    private fun endTour() {
+        tourDlg?.dismiss()
+        tourDlg = null
+        sp.edit().putBoolean("tour", true).apply()
+    }
+
+    private fun tour(i: Int) {
+        val dlg = tourDlg ?: android.app.Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar).also {
+            tourDlg = it
+            it.window?.setBackgroundDrawable(ColorDrawable(BG))
+            it.window?.statusBarColor = BG
+            it.window?.navigationBarColor = BG
+            it.setOnCancelListener { endTour() }
+        }
+        val p = TOUR[i]
+        val last = TOUR.size - 1
+        val c = Color.parseColor("#" + p[5])
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(BG)
+        pad(root, 24, 48, 24, 24)
+        val skip = tv(if (i < last) "Пропустить" else " ", 14f, MUT)
+        skip.gravity = Gravity.END
+        skip.setOnClickListener { endTour() }
+        root.addView(skip, lp())
+        root.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
+        val card = LinearLayout(this)
+        card.gravity = Gravity.CENTER_VERTICAL
+        pad(card, 20, 18, 20, 18)
+        card.background = bg(CARD, 18)
+        val st = View(this)
+        st.background = bg(c, 2)
+        card.addView(st, LinearLayout.LayoutParams(dp(4), dp(64)))
+        val mid = LinearLayout(this)
+        mid.orientation = LinearLayout.VERTICAL
+        pad(mid, 16, 0, 0, 0)
+        mid.addView(tv(p[2], 11f, c, true))
+        mid.addView(tv(p[3], 22f, TX, true))
+        mid.addView(tv(p[4], 13f, MUT))
+        card.addView(mid, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(card, lp())
+        root.addView(tv(p[0], 28f, TX, true), lp(36))
+        val body = tv(p[1], 16f, MUT)
+        body.setLineSpacing(0f, 1.25f)
+        root.addView(body, lp(12))
+        root.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1.2f))
+        val dots = LinearLayout(this)
+        dots.gravity = Gravity.CENTER
+        for (k in TOUR.indices) {
+            val dv = View(this)
+            dv.background = bg(if (k == i) AC else CARD, 4)
+            val dl = LinearLayout.LayoutParams(dp(if (k == i) 22 else 8), dp(8))
+            dl.setMargins(dp(4), 0, dp(4), 0)
+            dots.addView(dv, dl)
+        }
+        root.addView(dots, lp())
+        root.addView(btn(if (i < last) "Дальше" else "Понятно, начинаем", AC, BG) { if (i < last) tour(i + 1) else endTour() }, lp(20))
+        dlg.setContentView(root)
+        dlg.show()
+    }
+
+    private fun checkUpdate(manual: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!manual && now - lastCheck < 600000) return
+        lastCheck = now
+        Thread {
+            var msg = ""
+            var n = 0
+            var url = ""
+            try {
+                val cn = URL("https://api.github.com/repos/nskavia/uroki/releases/latest").openConnection() as HttpURLConnection
+                cn.connectTimeout = 10000
+                cn.readTimeout = 10000
+                cn.setRequestProperty("Accept", "application/vnd.github+json")
+                if (cn.responseCode == 200) {
+                    val j = JSONObject(cn.inputStream.bufferedReader().readText())
+                    n = j.getString("tag_name").filter { it.isDigit() }.toIntOrNull() ?: 0
+                    url = j.getString("html_url")
+                } else {
+                    msg = "Не удалось проверить: код " + cn.responseCode + ". Репозиторий должен быть публичным."
+                }
+            } catch (e: Exception) {
+                msg = "Не удалось проверить обновление, нужен интернет"
+            }
+            runOnUiThread {
+                if (n > BuildConfig.BUILD) {
+                    updUrl = url
+                    bannerText.text = "Доступна новая версия " + n + "\nУ тебя сейчас " + BuildConfig.BUILD
+                    banner.visibility = View.VISIBLE
+                } else {
+                    banner.visibility = View.GONE
+                    if (manual) toast(if (msg.isNotEmpty()) msg else "У тебя последняя версия")
+                }
+            }
+        }.start()
     }
 
     private fun commit() {

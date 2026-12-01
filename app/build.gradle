@@ -9,14 +9,17 @@ android {
         applicationId 'com.uroki.app'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        def bn = (project.findProperty('buildNum') ?: '1').toString().toInteger()
+        versionCode bn
+        versionName "1.${bn}"
+        buildConfigField 'int', 'BUILD', bn.toString()
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = '17' }
+    buildFeatures { buildConfig true }
     signingConfigs {
         debug {
             storeFile file('debug.keystore')
