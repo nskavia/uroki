@@ -10,6 +10,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
@@ -31,11 +32,14 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 class Main : Activity() {
-    private val BG = 0xFF111113.toInt()
-    private val CARD = 0xFF1C1C1F.toInt()
-    private val TX = 0xFFF2F2F0.toInt()
-    private val MUT = 0xFF8E8E93.toInt()
-    private val AC = 0xFFE07A5F.toInt()
+    private var BG = 0
+    private var CARD = 0
+    private var TX = 0
+    private var MUT = 0
+    private var AC = 0
+    private var ON = 0
+    private var curSv: ScrollView? = null
+    private var previewImg: ImageView? = null
     private val order = listOf(1, 2, 3, 4, 5, 6, 0)
     private var sel = 1
     private var tab = 0
@@ -87,18 +91,30 @@ class Main : Activity() {
     }
     private fun page(): Pair<ScrollView, LinearLayout> {
         val sv = ScrollView(this)
+        curSv = sv
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         pad(col, 18, 16, 18, 24)
         sv.addView(col)
+        if (Th.keepScroll > 0) {
+            val y = Th.keepScroll
+            Th.keepScroll = 0
+            sv.post { sv.scrollTo(0, y) }
+        }
         return sv to col
     }
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
     override fun onCreate(b: Bundle?) {
+        Th.load(this)
+        BG = Th.bg(this); CARD = Th.card(this); TX = Th.tx(this); MUT = Th.mut(this); AC = Th.ac(this); ON = Th.on(AC)
+        val lightUi = Th.lum(BG) > 140
+        setTheme(if (lightUi) android.R.style.Theme_DeviceDefault_Light_NoActionBar else android.R.style.Theme_DeviceDefault_NoActionBar)
         super.onCreate(b)
+        if (b != null) { tab = Th.keepTab; sel = Th.keepSel }
         window.statusBarColor = BG
         window.navigationBarColor = CARD
+        if (lightUi) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         rows = Store.load(this)
         val today = LocalDate.now().toString()
         rows.removeAll { it.date.isNotEmpty() && it.date < today }
@@ -109,11 +125,11 @@ class Main : Activity() {
         banner = LinearLayout(this)
         banner.gravity = Gravity.CENTER_VERTICAL
         pad(banner, 16, 8, 8, 8)
-        banner.background = bg(0xFF2A1F1C.toInt(), 14)
+        banner.background = bg(Th.mix(CARD, AC, 0.18f), 14)
         banner.visibility = View.GONE
         bannerText = tv("", 14f, TX, true)
         banner.addView(bannerText, LinearLayout.LayoutParams(0, -2, 1f))
-        banner.addView(btn("Обновить", AC, BG) { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updUrl))) })
+        banner.addView(btn("Обновить", AC, ON) { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updUrl))) })
         val bnl = LinearLayout.LayoutParams(-1, -2)
         bnl.setMargins(dp(14), dp(6), dp(14), dp(4))
         root.addView(banner, bnl)
@@ -133,16 +149,18 @@ class Main : Activity() {
     }
 
     private fun show() {
+        Th.keepTab = tab
+        Th.keepSel = sel
         body.removeAllViews()
         bar.removeAllViews()
-        listOf("Уроки", "Балл", "Ещё").forEachIndexed { i, n ->
+        listOf("Уроки", "Балл", "Вид", "Ещё").forEachIndexed { i, n ->
             val t = tv(n, 14f, if (i == tab) AC else MUT, true)
             t.gravity = Gravity.CENTER
             pad(t, 0, 16, 0, 16)
             t.setOnClickListener { tab = i; show() }
             bar.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        body.addView(if (tab == 0) lessons() else if (tab == 1) calc() else more())
+        body.addView(when (tab) { 0 -> lessons(); 1 -> calc(); 2 -> look(); else -> more() })
     }
 
     private fun lessons(): View {
@@ -169,7 +187,7 @@ class Main : Activity() {
         val ch = LinearLayout(this)
         for (d in order) {
             val on = d == sel
-            val t = tv(Store.DAYS[d], 15f, if (on) BG else MUT, true)
+            val t = tv(Store.DAYS[d], 15f, if (on) ON else MUT, true)
             pad(t, 18, 10, 18, 10)
             t.background = bg(if (on) AC else CARD, 20)
             t.setOnClickListener { sel = d; show() }
@@ -186,7 +204,7 @@ class Main : Activity() {
             val card = LinearLayout(this)
             card.gravity = Gravity.CENTER_VERTICAL
             pad(card, 16, 14, 16, 14)
-            card.background = bg(if (r.ev) 0xFF14282A.toInt() else CARD, 16)
+            card.background = bg(if (r.ev) Th.mix(CARD, D.EV, 0.14f) else CARD, 16)
             val stripe = View(this)
             stripe.background = bg(if (r.ev) D.EV else D.ac(r.name), 2)
             card.addView(stripe, LinearLayout.LayoutParams(dp(4), dp(40)))
@@ -286,10 +304,249 @@ class Main : Activity() {
         k.setText(sp.getString("key", ""))
         k.watch { sp.edit().putString("key", it.trim()).apply() }
         col.addView(k, lp(10))
-        col.addView(btn("Выбрать скриншот", AC, BG) {
+        col.addView(btn("Выбрать скриншот", AC, ON) {
             if (sp.getString("key", "").isNullOrBlank()) toast("Сначала вставь ключ")
             else startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 7)
         }, lp(10))
+        return sv
+    }
+
+    private fun refreshWidget() {
+        sendBroadcast(Intent(this, Widget::class.java).setAction("uroki.TICK"))
+    }
+
+    private fun restart() {
+        Th.keepScroll = curSv?.scrollY ?: 0
+        refreshWidget()
+        recreate()
+    }
+
+    private fun widgetChanged() {
+        refreshWidget()
+        updatePreview()
+    }
+
+    private fun setMode(m: Int) {
+        val e = sp.edit()
+        e.putInt("th", m)
+        for (k in listOf("c_bg", "c_card", "c_tx", "c_mut", "c_ac", "w_bg", "w_tx", "w_mut", "w_line", "w_ac")) e.remove(k)
+        e.apply()
+        restart()
+    }
+
+    private fun updatePreview() {
+        val iv = previewImg ?: return
+        val now = System.currentTimeMillis()
+        val nx = D.build(this, now).firstOrNull { !it.cx && it.s > now }
+        val t = if (nx != null) nx.s + minOf(15 * 60000L, (nx.e - nx.s) / 2) else now
+        iv.setImageBitmap(D.draw(this, resources.displayMetrics.widthPixels - dp(36), dp(150), t))
+    }
+
+    private fun pickColor(title: String, start: Int, reset: (() -> Unit)?, done: (Int) -> Unit) {
+        var c = start or 0xFF000000.toInt()
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        pad(box, 20, 12, 20, 8)
+        val pv = View(this)
+        val hex = EditText(this)
+        hex.setSingleLine()
+        hex.filters = arrayOf<android.text.InputFilter>(android.text.InputFilter.LengthFilter(7))
+        val bars = Array(3) { SeekBar(this) }
+        var lock = false
+        fun sync(fromHex: Boolean) {
+            lock = true
+            pv.background = bg(c, 10)
+            for (i in 0..2) bars[i].progress = (c shr (16 - 8 * i)) and 255
+            if (!fromHex) hex.setText("#%06X".format(c and 0xFFFFFF))
+            lock = false
+        }
+        box.addView(pv, LinearLayout.LayoutParams(-1, dp(48)))
+        val pal = longArrayOf(
+            0xFFE07A5F, 0xFFF2994A, 0xFFE9C46A, 0xFF9AB87A, 0xFF81B29A, 0xFF4DD6C1, 0xFF6FB1C9, 0xFF7B9ACF,
+            0xFF5B6EE1, 0xFFB5A3D6, 0xFFC08497, 0xFFEF5B8B, 0xFFFFFFFF, 0xFF8E8E93, 0xFF2C2C30, 0xFF000000
+        ).map { it.toInt() }
+        for (rowI in 0..1) {
+            val rw = LinearLayout(this)
+            for (k in 0..7) {
+                val sc = pal[rowI * 8 + k]
+                val sw = View(this)
+                sw.background = bg(sc, 6)
+                sw.setOnClickListener { c = sc; sync(false) }
+                val l = LinearLayout.LayoutParams(0, dp(32), 1f)
+                l.setMargins(dp(2), dp(2), dp(2), dp(2))
+                rw.addView(sw, l)
+            }
+            box.addView(rw, lp(if (rowI == 0) 10 else 0))
+        }
+        box.addView(hex, lp(10))
+        val tints = intArrayOf(0xFFE05050.toInt(), 0xFF50C050.toInt(), 0xFF5080E0.toInt())
+        for (i in 0..2) {
+            val sb = bars[i]
+            sb.max = 255
+            sb.progressTintList = ColorStateList.valueOf(tints[i])
+            sb.thumbTintList = ColorStateList.valueOf(tints[i])
+            sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                    if (lock) return
+                    val r = if (i == 0) p else Color.red(c)
+                    val g = if (i == 1) p else Color.green(c)
+                    val bl = if (i == 2) p else Color.blue(c)
+                    c = Color.rgb(r, g, bl)
+                    sync(false)
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+            box.addView(sb, lp(4))
+        }
+        hex.watch { t ->
+            if (lock) return@watch
+            val v = t.trim().removePrefix("#")
+            val n = if (v.length == 6) v.toLongOrNull(16) else null
+            if (n != null) {
+                c = (0xFF000000 or n).toInt()
+                sync(true)
+            }
+        }
+        sync(false)
+        val scv = ScrollView(this)
+        scv.addView(box)
+        val ab = AlertDialog.Builder(this).setTitle(title).setView(scv)
+            .setPositiveButton("Готово") { _, _ -> done(c) }
+            .setNegativeButton("Отмена", null)
+        if (reset != null) ab.setNeutralButton("Сбросить") { _, _ -> reset() }
+        ab.show()
+    }
+
+    private fun colorRow(label: String, cur: () -> Int, reset: (() -> Unit)?, put: (Int) -> Unit): View {
+        val row = LinearLayout(this)
+        row.gravity = Gravity.CENTER_VERTICAL
+        pad(row, 16, 12, 16, 12)
+        row.background = bg(CARD, 14)
+        row.addView(tv(label, 15f, TX), LinearLayout.LayoutParams(0, -2, 1f))
+        val dot = View(this)
+        fun paint() {
+            val g = bg(cur(), 8)
+            g.setStroke(dp(1), MUT)
+            dot.background = g
+        }
+        paint()
+        row.addView(dot, LinearLayout.LayoutParams(dp(28), dp(28)))
+        var rs: (() -> Unit)? = null
+        if (reset != null) rs = { reset(); paint() }
+        row.setOnClickListener { pickColor(label, cur(), rs) { put(it); paint() } }
+        return row
+    }
+
+    private fun appRow(label: String, key: String, getv: () -> Int): View =
+        colorRow(label, getv, { sp.edit().remove(key).apply(); restart() }) { sp.edit().putInt(key, it).apply(); restart() }
+
+    private fun widRow(label: String, key: String, getv: () -> Int): View =
+        colorRow(label, getv, { sp.edit().remove(key).apply(); widgetChanged() }) { sp.edit().putInt(key, it).apply(); widgetChanged() }
+
+    private fun subRow(label: String, name: String): View =
+        colorRow(label, { if (name == "§ev") D.EV else D.ac(name) }, { Th.setSub(this, name, null); widgetChanged() }) { Th.setSub(this, name, it); widgetChanged() }
+
+    private fun slider(col: LinearLayout, label: String, key: String, min: Int, max: Int, def: Int, unit: String) {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        pad(box, 16, 12, 16, 8)
+        box.background = bg(CARD, 14)
+        val v0 = sp.getInt(key, def).coerceIn(min, max)
+        val t = tv("$label: $v0$unit", 15f, TX)
+        val sb = SeekBar(this)
+        sb.max = max - min
+        sb.progress = v0 - min
+        sb.progressTintList = ColorStateList.valueOf(AC)
+        sb.thumbTintList = ColorStateList.valueOf(AC)
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                val v = p + min
+                t.text = "$label: $v$unit"
+                sp.edit().putInt(key, v).apply()
+                updatePreview()
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) { refreshWidget() }
+        })
+        box.addView(t)
+        box.addView(sb)
+        col.addView(box, lp(8))
+    }
+
+    private fun toggle(col: LinearLayout, label: String, key: String) {
+        val s = Switch(this)
+        s.text = label
+        s.textSize = 15f
+        s.setTextColor(TX)
+        s.isChecked = Th.flag(this, key)
+        pad(s, 16, 12, 16, 12)
+        s.background = bg(CARD, 14)
+        s.setOnCheckedChangeListener { _, v -> sp.edit().putBoolean(key, v).apply(); widgetChanged() }
+        col.addView(s, lp(8))
+    }
+
+    private fun look(): View {
+        val (sv, col) = page()
+        col.addView(tv("Вид", 30f, TX, true))
+        col.addView(tv("Тема, цвета и виджет", 14f, MUT))
+
+        col.addView(tv("Тема", 18f, TX, true), lp(22))
+        val modes = LinearLayout(this)
+        val cm = Th.mode(this)
+        listOf("Тёмная", "Светлая", "Чёрная", "Авто").forEachIndexed { i, n ->
+            val on = i == cm
+            val t = tv(n, 14f, if (on) ON else MUT, true)
+            t.gravity = Gravity.CENTER
+            pad(t, 0, 12, 0, 12)
+            t.background = bg(if (on) AC else CARD, 14)
+            t.setOnClickListener { setMode(i) }
+            val l = LinearLayout.LayoutParams(0, -2, 1f)
+            l.rightMargin = dp(if (i < 3) 8 else 0)
+            modes.addView(t, l)
+        }
+        col.addView(modes, lp(10))
+
+        col.addView(tv("Цвета приложения", 18f, TX, true), lp(26))
+        col.addView(appRow("Фон", "c_bg") { Th.bg(this) }, lp(10))
+        col.addView(appRow("Карточки", "c_card") { Th.card(this) }, lp(8))
+        col.addView(appRow("Текст", "c_tx") { Th.tx(this) }, lp(8))
+        col.addView(appRow("Второй текст", "c_mut") { Th.mut(this) }, lp(8))
+        col.addView(appRow("Акцент (кнопки, выделение)", "c_ac") { Th.ac(this) }, lp(8))
+
+        col.addView(tv("Виджет", 18f, TX, true), lp(26))
+        val pv = ImageView(this)
+        pv.scaleType = ImageView.ScaleType.FIT_XY
+        pv.background = bg(Th.mix(BG, AC, 0.3f), 24)
+        previewImg = pv
+        col.addView(pv, LinearLayout.LayoutParams(-1, dp(150)).also { it.topMargin = dp(10) })
+        col.addView(tv("Так виджет выглядит во время урока", 12f, MUT), lp(6))
+        updatePreview()
+        col.addView(widRow("Фон виджета", "w_bg") { Th.wbg(this) }, lp(10))
+        col.addView(widRow("Текст", "w_tx") { Th.wtx(this) }, lp(8))
+        col.addView(widRow("Второй текст", "w_mut") { Th.wmut(this) }, lp(8))
+        col.addView(widRow("Рамка", "w_line") { Th.wline(this) }, lp(8))
+        col.addView(widRow("Один цвет вместо цветов предметов", "w_ac") { Th.wac(this) ?: AC }, lp(8))
+        slider(col, "Прозрачность фона", "w_alpha", 0, 100, 100, "%")
+        slider(col, "Скругление углов", "w_rad", 0, 40, 24, "")
+        slider(col, "Размер текста", "w_ts", 80, 120, 100, "%")
+        toggle(col, "Показывать кабинет", "w_room")
+        toggle(col, "Полоса времени урока", "w_bar")
+        toggle(col, "Список уроков дня справа", "w_list")
+        toggle(col, "Рамка", "w_border")
+
+        col.addView(tv("Цвета предметов", 18f, TX, true), lp(26))
+        col.addView(tv("Нажми на предмет, чтобы выбрать цвет", 13f, MUT), lp(4))
+        val subjects = rows.filter { !it.ev }.map { it.name.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.sorted()
+        for (nm in subjects) col.addView(subRow(nm, nm), lp(8))
+        if (rows.any { it.ev }) col.addView(subRow("События", "§ev"), lp(8))
+
+        col.addView(btn("Сбросить цвета и настройки виджета", CARD, TX) {
+            val e = sp.edit()
+            for (k in listOf("c_bg", "c_card", "c_tx", "c_mut", "c_ac", "w_bg", "w_tx", "w_mut", "w_line", "w_ac", "sc", "w_alpha", "w_rad", "w_ts", "w_room", "w_bar", "w_list", "w_border")) e.remove(k)
+            e.apply()
+            restart()
+        }, lp(22))
         return sv
     }
 
@@ -512,7 +769,8 @@ class Main : Activity() {
         arrayOf("Расписание на каждый день", "На вкладке «Уроки» выбери день сверху. Нажми на урок, чтобы поменять время, название или кабинет. Кнопка «+ Добавить урок» добавит новый, а в окне урока его можно удалить.", "ВТОРНИК", "История", "9:25 – 10:10  ·  каб. 1", "81B29A"),
         arrayOf("Замены и отмены", "Удерживай палец на уроке: выбери дату и впиши предмет, на который заменили. Оставишь название пустым, и урок отменён. Виджет покажет изменение только в этот день, а обычное расписание останется прежним.", "ЗАМЕНА", "Алгебра → Химия", "05.12  ·  каб. 13", "E07A5F"),
         arrayOf("События и отсчёт", "«+ Добавить событие» нужно для секций и кружков: можно каждую неделю или на одну дату. События бирюзовые. А в «Ещё» есть обратный отсчёт до каникул или контрольной, он виден в виджете.", "СОБЫТИЕ", "Шахматы", "16:00 – 17:00  ·  каждую неделю", "4DD6C1"),
-        arrayOf("Оценки и перенос", "На вкладке «Балл» впиши оценки через пробел: увидишь средний балл и сколько нужно получить, чтобы выйти на следующую оценку. В «Ещё» расписание можно экспортировать и импортировать текстом, например на другой телефон.", "СРЕДНИЙ БАЛЛ", "4.38", "Выходит оценка 4", "E9C46A")
+        arrayOf("Оценки и перенос", "На вкладке «Балл» впиши оценки через пробел: увидишь средний балл и сколько нужно получить, чтобы выйти на следующую оценку. В «Ещё» расписание можно экспортировать и импортировать текстом, например на другой телефон.", "СРЕДНИЙ БАЛЛ", "4.38", "Выходит оценка 4", "E9C46A"),
+        arrayOf("Тема и цвета", "На вкладке «Вид» можно выбрать тему, покрасить приложение и виджет в любые цвета, настроить прозрачность, скругление и размер текста, а ещё выбрать свой цвет для каждого предмета.", "ВИД", "Светлая тема", "Любой цвет на твой вкус", "B5A3D6")
     )
     private var tourDlg: android.app.Dialog? = null
 
@@ -572,7 +830,7 @@ class Main : Activity() {
             dots.addView(dv, dl)
         }
         root.addView(dots, lp())
-        root.addView(btn(if (i < last) "Дальше" else "Понятно, начинаем", AC, BG) { if (i < last) tour(i + 1) else endTour() }, lp(20))
+        root.addView(btn(if (i < last) "Дальше" else "Понятно, начинаем", AC, ON) { if (i < last) tour(i + 1) else endTour() }, lp(20))
         dlg.setContentView(root)
         dlg.show()
     }
