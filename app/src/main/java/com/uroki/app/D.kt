@@ -79,7 +79,7 @@ object D {
         val muted = 0xFF8E8E93.toInt()
         val line = 0xFF2C2C30.toInt()
 
-        fun pt(col: Int, sz: Float, tf: Typeface = Typeface.DEFAULT, a: Int = 255): Paint {
+        fun pt(col: Int, sz: Float = 0f, tf: Typeface = Typeface.DEFAULT, a: Int = 255): Paint {
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
             p.color = col; p.alpha = a; p.textSize = sz; p.typeface = tf
             return p
