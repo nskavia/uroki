@@ -213,8 +213,8 @@ class Main : Activity() {
         col.addView(btn("Экспорт расписания", CARD, TX) { export() }, lp(18))
         col.addView(btn("Импорт расписания", CARD, TX) { import() }, lp(10))
         col.addView(tv("Из скриншота (ИИ)", 18f, TX, true), lp(26))
-        col.addView(tv("Нужен платный ключ API Anthropic (console.anthropic.com). Ключ хранится только на телефоне.", 13f, MUT), lp(4))
-        val k = field("sk-ant-...")
+        col.addView(tv("Подойдёт ключ DeepSeek (platform.deepseek.com) или Anthropic (sk-ant-…). Ключ хранится только на телефоне.", 13f, MUT), lp(4))
+        val k = field("sk-...")
         k.setSingleLine()
         k.setText(sp.getString("key", ""))
         k.watch { sp.edit().putString("key", it.trim()).apply() }
@@ -246,7 +246,7 @@ class Main : Activity() {
 
     private fun apply(p: List<Row>) {
         if (p.isEmpty()) { toast("Не нашёл ни одного урока"); return }
-        AlertDialog.Builder(this).setTitle("Найдено уроков: ${p.size}").setMessage("Заменить текущее расписание?")
+        AlertDialog.Builder(this).setTitle("Найдено уроков: ${p.size}").setMessage("Проверь, всё ли верно, и заменить текущее расписание?\n\n" + Store.export(p))
             .setPositiveButton("Заменить") { _, _ -> rows.clear(); rows.addAll(p); commit() }
             .setNegativeButton("Отмена", null).show()
     }
@@ -277,21 +277,28 @@ class Main : Activity() {
                 val content = JSONArray()
                     .put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg").put("data", b64)))
                     .put(JSONObject().put("type", "text").put("text", prompt))
-                val body = JSONObject().put("model", "claude-sonnet-5-5").put("max_tokens", 2000)
-                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
-                val cn = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
+                val ds = !key.startsWith("sk-ant")
+                val dsContent = JSONArray()
+                    .put(JSONObject().put("type", "text").put("text", prompt))
+                    .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$b64")))
+                val body = JSONObject().put("model", if (ds) "deepseek-flash" else "claude-sonnet-5-5").put("max_tokens", 2000)
+                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", if (ds) dsContent else content)))
+                val cn = URL(if (ds) "https://api.deepseek.com/chat/completions" else "https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
                 cn.requestMethod = "POST"
                 cn.doOutput = true
                 cn.connectTimeout = 30000
                 cn.readTimeout = 90000
-                cn.setRequestProperty("x-api-key", key)
-                cn.setRequestProperty("anthropic-version", "2023-06-01")
+                if (ds) cn.setRequestProperty("Authorization", "Bearer $key") else {
+                    cn.setRequestProperty("x-api-key", key)
+                    cn.setRequestProperty("anthropic-version", "2023-06-01")
+                }
                 cn.setRequestProperty("content-type", "application/json")
                 cn.outputStream.use { it.write(body.toString().toByteArray()) }
                 val code = cn.responseCode
                 val txt = (if (code in 200..299) cn.inputStream else cn.errorStream).bufferedReader().readText()
                 if (code !in 200..299) throw Exception("код $code, проверь ключ и баланс")
-                val out = JSONObject(txt).getJSONArray("content").getJSONObject(0).getString("text")
+                val j = JSONObject(txt)
+                val out = if (ds) j.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content") else j.getJSONArray("content").getJSONObject(0).getString("text")
                 val p = Store.parse(out)
                 runOnUiThread { apply(p) }
             } catch (e: Exception) {
