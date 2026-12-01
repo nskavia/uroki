@@ -4,7 +4,7 @@ import android.content.Context
 import android.graphics.*
 import java.util.Calendar
 
-class Ls(val name: String, val room: String, val dow: Int, val off: Int, val s: Long, val e: Long)
+class Ls(val name: String, val room: String, val dow: Int, val off: Int, val s: Long, val e: Long, val ev: Boolean = false, val cx: Boolean = false, val chg: Boolean = false)
 
 object D {
     const val TW = "8:30-9:10,9:20-10:00,10:20-11:00,11:20-12:00,12:15-12:55,13:05-13:45,14:00-14:40,14:55-15:35,15:50-16:30"
@@ -50,18 +50,27 @@ object D {
 
     fun build(c: Context, now: Long): List<Ls> {
         val rows = Store.load(c)
+        val subs = Store.loadSub(c)
         val out = ArrayList<Ls>()
         for (off in 0 until 8) {
             val cal = Calendar.getInstance()
             cal.timeInMillis = now
             cal.add(Calendar.DAY_OF_YEAR, off)
+            val ds = "%04d-%02d-%02d".format(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
             val dow = cal.get(Calendar.DAY_OF_WEEK) - 1
-            for (r in rows.filter { it.dow == dow }.sortedBy { Store.m(it.start) }) {
-                try {
-                    out.add(Ls(r.name, r.room, dow, off, at(cal, r.start), at(cal, r.end)))
-                } catch (e: Exception) {
+            val list = ArrayList<Ls>()
+            for (r in rows) {
+                val ok = if (r.date.isNotEmpty()) r.date == ds else r.dow == dow
+                if (ok) {
+                    try {
+                        val sb = subs.firstOrNull { it.date == ds && Store.m(it.start) == Store.m(r.start) }
+                        val rep = sb != null && sb.kind == "r"
+                        list.add(Ls(if (rep) sb!!.name else r.name, if (rep) sb!!.room else r.room, dow, off, at(cal, r.start), at(cal, r.end), r.ev, sb != null && sb.kind == "x", rep))
+                    } catch (e: Exception) {
+                    }
                 }
             }
+            out.addAll(list.sortedBy { it.s })
         }
         return out
     }
@@ -70,8 +79,8 @@ object D {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val cv = Canvas(bmp)
         val all = build(c, now)
-        val cur = all.firstOrNull { it.s <= now && now < it.e }
-        val nxt = all.firstOrNull { it.s > now }
+        val cur = all.firstOrNull { !it.cx && it.s <= now && now < it.e }
+        val nxt = all.firstOrNull { !it.cx && it.s > now }
         val u = h / 158f
         val fw = w.toFloat()
         val fh = h.toFloat()
@@ -117,27 +126,41 @@ object D {
 
         val lab = pt(muted, 9 * u, MED)
         lab.letterSpacing = 0.14f
-        text(if (cur != null) "ДАЛЬШЕ" else "СЛЕДУЮЩИЙ", lx, 28 * u, lab)
-        rr(lx, 40 * u, 3 * u, 48 * u, 1.5f * u, a)
-        text(n.name, lx + 12 * u, 62 * u, pt(white, 21 * u, MED), lw - 12 * u)
-        if (n.room.isNotBlank()) text("каб. ${n.room}", lx + 12 * u, 84 * u, pt(muted, 12 * u), lw - 12 * u)
-        text("${fmt(n.s)} – ${fmt(n.e)}", lx, 122 * u, pt(white, 28 * u, LIGHT), lw)
-        text(whenL(n, now), lx, 142 * u, pt(a, 12 * u, MED), lw)
+        val brk = cur == null && n.off == 0 && all.any { !it.cx && it.off == 0 && it.e <= now } && n.s - now <= 30 * 60000L
+        if (brk) {
+            text("ПЕРЕМЕНА", lx, 28 * u, lab)
+            text(mins(now, n.s), lx, 76 * u, pt(white, 34 * u, LIGHT), lw)
+            text("до следующего урока", lx, 94 * u, pt(muted, 11 * u), lw)
+            rr(lx, 108 * u, 3 * u, 38 * u, 1.5f * u, a)
+            text(n.name, lx + 12 * u, 124 * u, pt(white, 17 * u, MED), lw - 12 * u)
+            text(fmt(n.s) + (if (n.room.isNotBlank()) "  ·  каб. ${n.room}" else ""), lx + 12 * u, 142 * u, pt(muted, 12 * u), lw - 12 * u)
+        } else {
+            text(if (n.chg) "ЗАМЕНА" else if (cur != null) "ДАЛЬШЕ" else "СЛЕДУЮЩИЙ", lx, 28 * u, if (n.chg) pt(a, 9 * u, MED).also { it.letterSpacing = 0.14f } else lab)
+            rr(lx, 40 * u, 3 * u, 48 * u, 1.5f * u, a)
+            text(n.name, lx + 12 * u, 62 * u, pt(white, 21 * u, MED), lw - 12 * u)
+            if (n.room.isNotBlank()) text("каб. ${n.room}", lx + 12 * u, 84 * u, pt(muted, 12 * u), lw - 12 * u)
+            text("${fmt(n.s)} – ${fmt(n.e)}", lx, 122 * u, pt(white, 28 * u, LIGHT), lw)
+            text(whenL(n, now), lx, 142 * u, pt(a, 12 * u, MED), lw)
+        }
 
         if (med) {
             val px = fw - rw
             rr(px - 14 * u, 22 * u, 1 * u, fh - 44 * u, 0f, line)
-            val step = minOf(24 * u, (fh - 60 * u) / maxOf(day.size, 1))
-            var y = 36 * u
+            val cd = Store.nearestCd(c)
+            if (cd != null) text("${cd.first} · ${if (cd.second == 0) "сегодня" else "${cd.second} дн"}", px, 26 * u, pt(a, 9 * u, MED), fw - 14 * u - px)
+            val y0 = if (cd != null) 48 * u else 36 * u
+            val step = minOf(24 * u, (fh - y0 - 24 * u) / maxOf(day.size, 1))
+            var y = y0
             for (l in day) {
                 val past = l.e <= now
-                val isCur = l.s <= now && now < l.e
+                val isCur = !l.cx && l.s <= now && now < l.e
                 val al = if (past) 90 else 255
                 val col = ac(l.name)
                 if (isCur) rr(px - 6 * u, y - 10 * u, 12 * u, 12 * u, 6 * u, col, 70)
-                cv.drawCircle(px, y - 4 * u, 3 * u, pt(col).also { it.alpha = al })
+                if (l.ev) rr(px - 3 * u, y - 7 * u, 6 * u, 6 * u, 1 * u, col, al) else cv.drawCircle(px, y - 4 * u, 3 * u, pt(col).also { it.alpha = al })
                 text(fmt(l.s), px + 12 * u, y, pt(muted, 10 * u, Typeface.DEFAULT, al))
-                text(l.name, px + 46 * u, y, pt(white, 12 * u, if (isCur) MED else Typeface.DEFAULT, if (past) 100 else 255), fw - 14 * u - (px + 46 * u))
+                text(l.name, px + 46 * u, y, pt(if (l.chg) col else white, 12 * u, if (isCur) MED else Typeface.DEFAULT, if (past || l.cx) 100 else 255), fw - 14 * u - (px + 46 * u))
+                if (l.cx) rr(px + 46 * u, y - 4 * u, minOf(pt(white, 12 * u).measureText(l.name), fw - 14 * u - (px + 46 * u)), 1.2f * u, 0f, muted)
                 y += step
             }
         }

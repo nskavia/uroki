@@ -41,9 +41,10 @@ class Widget : AppWidgetProvider() {
     private fun sched(c: Context) {
         val now = System.currentTimeMillis()
         val all = D.build(c, now)
-        var t = now + 5 * 60000L
-        all.firstOrNull { it.s <= now && now < it.e }?.let { if (it.e < t) t = it.e }
-        all.firstOrNull { it.s > now }?.let { if (it.s < t) t = it.s }
+        val nx = all.firstOrNull { !it.cx && it.s > now }
+        var t = now + (if (nx != null && nx.s - now <= 30 * 60000L) 60000L else 5 * 60000L)
+        all.firstOrNull { !it.cx && it.s <= now && now < it.e }?.let { if (it.e < t) t = it.e }
+        if (nx != null && nx.s < t) t = nx.s
         val pi = PendingIntent.getBroadcast(
             c, 0, Intent(c, Widget::class.java).setAction("uroki.TICK"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT

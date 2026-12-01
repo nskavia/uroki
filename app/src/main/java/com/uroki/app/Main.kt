@@ -2,6 +2,9 @@ package com.uroki.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.DatePickerDialog
+import android.content.DialogInterface
+import java.time.LocalDate
 import android.app.TimePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -91,6 +94,8 @@ class Main : Activity() {
         window.statusBarColor = BG
         window.navigationBarColor = CARD
         rows = Store.load(this)
+        val today = LocalDate.now().toString()
+        rows.removeAll { it.date.isNotEmpty() && it.date < today }
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
         root.setBackgroundColor(BG)
@@ -120,7 +125,7 @@ class Main : Activity() {
     private fun lessons(): View {
         val (sv, col) = page()
         col.addView(tv("Перемена", 30f, TX, true))
-        col.addView(tv("Твоё расписание", 14f, MUT))
+        col.addView(tv("Нажми на урок, чтобы изменить. Удерживай, чтобы добавить замену или отмену.", 13f, MUT))
         val hs = HorizontalScrollView(this)
         hs.isHorizontalScrollBarEnabled = false
         val ch = LinearLayout(this)
@@ -136,6 +141,7 @@ class Main : Activity() {
         }
         hs.addView(ch)
         col.addView(hs, lp(18))
+        val subs = Store.loadSub(this)
         val day = rows.filter { it.dow == sel }.sortedBy { Store.m(it.start) }
         if (day.isEmpty()) col.addView(tv("В этот день уроков нет", 15f, MUT), lp(24))
         for (r in day) {
@@ -149,10 +155,14 @@ class Main : Activity() {
             val mid = LinearLayout(this)
             mid.orientation = LinearLayout.VERTICAL
             pad(mid, 14, 0, 0, 0)
-            mid.addView(tv(r.name, 17f, TX, true))
-            mid.addView(tv(r.start + " – " + r.end + (if (r.room.isBlank()) "" else "  ·  каб. " + r.room), 13f, MUT))
+            mid.addView(tv((if (r.ev) "◆ " else "") + r.name, 17f, TX, true))
+            mid.addView(tv(r.start + " – " + r.end + (if (r.room.isBlank()) "" else "  ·  каб. " + r.room) + (if (r.ev) (if (r.date.isEmpty()) "  ·  каждую неделю" else "  ·  " + r.date.substring(8) + "." + r.date.substring(5, 7)) else ""), 13f, MUT))
+            for (sb in subs.filter { Store.m(it.start) == Store.m(r.start) && (if (r.date.isNotEmpty()) it.date == r.date else LocalDate.parse(it.date).dayOfWeek.value % 7 == r.dow) }) {
+                mid.addView(tv("↳ " + sb.date.substring(8) + "." + sb.date.substring(5, 7) + (if (sb.kind == "x") "  отмена" else "  → " + sb.name + (if (sb.room.isBlank()) "" else ", каб. " + sb.room)), 13f, AC))
+            }
             card.addView(mid, LinearLayout.LayoutParams(0, -2, 1f))
             card.setOnClickListener { edit(r, false) }
+            card.setOnLongClickListener { subDialog(r); true }
             col.addView(card, lp(10))
         }
         col.addView(btn("+ Добавить урок", CARD, AC) {
@@ -160,6 +170,11 @@ class Main : Activity() {
             val s = if (last != null) Store.t(Store.m(last.end) + 10) else "8:30"
             edit(Row(sel, s, Store.t(Store.m(s) + 40), "", ""), true)
         }, lp(14))
+        col.addView(btn("+ Добавить событие", CARD, TX) {
+            val last = day.lastOrNull()
+            val s = if (last != null) Store.t(Store.m(last.end) + 30) else "16:00"
+            edit(Row(sel, s, Store.t(Store.m(s) + 60), "", "", true, ""), true)
+        }, lp(10))
         return sv
     }
 
@@ -212,6 +227,16 @@ class Main : Activity() {
         col.addView(tv("Ещё", 30f, TX, true))
         col.addView(btn("Экспорт расписания", CARD, TX) { export() }, lp(18))
         col.addView(btn("Импорт расписания", CARD, TX) { import() }, lp(10))
+        col.addView(tv("Обратный отсчёт", 18f, TX, true), lp(26))
+        for (c in Store.loadCd(this)) {
+            val d = Store.days(c.date)
+            val card = tv(c.name + "  ·  " + (if (d < 0) "прошло" else if (d == 0) "сегодня" else "$d дн"), 15f, TX)
+            pad(card, 16, 14, 16, 14)
+            card.background = bg(CARD, 14)
+            card.setOnClickListener { editCd(c, false) }
+            col.addView(card, lp(8))
+        }
+        col.addView(btn("+ Добавить отсчёт", CARD, AC) { editCd(Cd("", LocalDate.now().plusDays(7).toString()), true) }, lp(8))
         col.addView(tv("Из скриншота (ИИ)", 18f, TX, true), lp(26))
         col.addView(tv("Подойдёт ключ DeepSeek (platform.deepseek.com) или Anthropic (sk-ant-…). Ключ хранится только на телефоне.", 13f, MUT), lp(4))
         val k = field("sk-...")
@@ -312,15 +337,25 @@ class Main : Activity() {
         box.orientation = LinearLayout.VERTICAL
         pad(box, 24, 8, 24, 0)
         val name = EditText(this)
-        name.hint = "Название урока"; name.setText(r.name); name.setSingleLine()
+        name.hint = if (r.ev) "Название события" else "Название урока"; name.setText(r.name); name.setSingleLine()
         val room = EditText(this)
         room.hint = "Кабинет"; room.setText(r.room); room.setSingleLine()
         var s = r.start
         var e = r.end
+        var dt = r.date
         val st = Button(this)
         val en = Button(this)
         st.text = "Начало: $s"
         en.text = "Конец: $e"
+        val db = Button(this)
+        fun lbl() { db.text = if (dt.isEmpty()) "Повтор: каждую неделю" else "Дата: " + dt.substring(8) + "." + dt.substring(5, 7) + "." + dt.substring(0, 4) }
+        lbl()
+        db.setOnClickListener {
+            val d = if (dt.isEmpty()) LocalDate.now() else LocalDate.parse(dt)
+            val dlg = DatePickerDialog(this, { _, y, m, dd -> dt = "%04d-%02d-%02d".format(y, m + 1, dd); lbl() }, d.year, d.monthValue - 1, d.dayOfMonth)
+            dlg.setButton(DialogInterface.BUTTON_NEUTRAL, "Каждую неделю") { _, _ -> dt = ""; lbl() }
+            dlg.show()
+        }
         fun pick(cur: String, done: (String) -> Unit) {
             val x = Store.m(cur)
             TimePickerDialog(this, { _, h, mi -> done(Store.t(h * 60 + mi)) }, x / 60, x % 60, true).show()
@@ -328,20 +363,105 @@ class Main : Activity() {
         st.setOnClickListener { pick(s) { s = it; st.text = "Начало: $s" } }
         en.setOnClickListener { pick(e) { e = it; en.text = "Конец: $e" } }
         box.addView(name); box.addView(room); box.addView(st); box.addView(en)
+        if (r.ev) box.addView(db)
         val ab = AlertDialog.Builder(this)
-            .setTitle(if (isNew) "Новый урок" else "Урок")
+            .setTitle(if (r.ev) (if (isNew) "Новое событие" else "Событие") else (if (isNew) "Новый урок" else "Урок"))
             .setView(box)
             .setPositiveButton("Сохранить") { _, _ ->
                 if (isNew) rows.add(r)
                 r.name = name.text.toString().trim().ifEmpty { "Урок" }
                 r.room = room.text.toString().trim()
                 r.start = s
+                r.date = dt
+                if (dt.isNotEmpty()) r.dow = LocalDate.parse(dt).dayOfWeek.value % 7
+                sel = r.dow
                 r.end = if (Store.m(e) <= Store.m(s)) Store.t(Store.m(s) + 40) else e
                 commit()
             }
             .setNegativeButton("Отмена", null)
         if (!isNew) ab.setNeutralButton("Удалить") { _, _ -> rows.remove(r); commit() }
         ab.show()
+    }
+
+    private fun editCd(c: Cd, isNew: Boolean) {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        pad(box, 24, 8, 24, 0)
+        val name = EditText(this)
+        name.hint = "Например: Каникулы"; name.setText(c.name); name.setSingleLine()
+        var dt = c.date
+        val db = Button(this)
+        fun lbl() { db.text = "Дата: " + dt.substring(8) + "." + dt.substring(5, 7) + "." + dt.substring(0, 4) }
+        lbl()
+        db.setOnClickListener {
+            val d = LocalDate.parse(dt)
+            DatePickerDialog(this, { _, y, m, dd -> dt = "%04d-%02d-%02d".format(y, m + 1, dd); lbl() }, d.year, d.monthValue - 1, d.dayOfMonth).show()
+        }
+        box.addView(name); box.addView(db)
+        val all = Store.loadCd(this)
+        val ab = AlertDialog.Builder(this).setTitle("Отсчёт").setView(box)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val nm = name.text.toString().trim().ifEmpty { "Событие" }
+                if (isNew) all.add(Cd(nm, dt)) else all.firstOrNull { it.name == c.name && it.date == c.date }?.let { it.name = nm; it.date = dt }
+                saveCds(all)
+            }.setNegativeButton("Отмена", null)
+        if (!isNew) ab.setNeutralButton("Удалить") { _, _ -> all.removeAll { it.name == c.name && it.date == c.date }; saveCds(all) }
+        ab.show()
+    }
+
+    private fun saveCds(l: List<Cd>) {
+        Store.saveCd(this, l)
+        sendBroadcast(Intent(this, Widget::class.java).setAction("uroki.TICK"))
+        show()
+    }
+
+    private fun subDialog(r: Row) {
+        var d = if (r.date.isNotEmpty()) LocalDate.parse(r.date) else {
+            var x = LocalDate.now()
+            while (x.dayOfWeek.value % 7 != r.dow) x = x.plusDays(1)
+            x
+        }
+        val all = Store.loadSub(this)
+        fun same(s: Sub) = s.date == d.toString() && Store.m(s.start) == Store.m(r.start)
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        pad(box, 24, 8, 24, 0)
+        val hint = TextView(this)
+        hint.text = "Оставь название пустым, если урок отменён"
+        hint.setTextColor(MUT)
+        val name = EditText(this)
+        name.hint = "Заменить на (предмет)"; name.setSingleLine()
+        val room = EditText(this)
+        room.hint = "Кабинет"; room.setSingleLine()
+        val db = Button(this)
+        fun fill() {
+            db.text = "Дата: " + "%02d.%02d.%d".format(d.dayOfMonth, d.monthValue, d.year)
+            val c0 = all.firstOrNull { same(it) }
+            name.setText(c0?.name ?: ""); room.setText(c0?.room ?: "")
+        }
+        fill()
+        db.setOnClickListener {
+            DatePickerDialog(this, { _, y, m, dd ->
+                val nd = LocalDate.of(y, m + 1, dd)
+                if (nd.dayOfWeek.value % 7 != r.dow) toast("Эта дата выпадает на другой день недели") else { d = nd; fill() }
+            }, d.year, d.monthValue - 1, d.dayOfMonth).show()
+        }
+        box.addView(db); box.addView(hint); box.addView(name); box.addView(room)
+        AlertDialog.Builder(this).setTitle(r.name).setView(box)
+            .setPositiveButton("Сохранить") { _, _ ->
+                all.removeAll { same(it) }
+                val nm = name.text.toString().trim()
+                all.add(Sub(d.toString(), r.start, if (nm.isEmpty()) "x" else "r", nm, room.text.toString().trim()))
+                saveSubs(all)
+            }
+            .setNeutralButton("Убрать") { _, _ -> all.removeAll { same(it) }; saveSubs(all) }
+            .setNegativeButton("Отмена", null).show()
+    }
+
+    private fun saveSubs(l: List<Sub>) {
+        Store.saveSub(this, l)
+        sendBroadcast(Intent(this, Widget::class.java).setAction("uroki.TICK"))
+        show()
     }
 
     private fun commit() {
